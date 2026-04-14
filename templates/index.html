@@ -1,0 +1,1619 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no">
+<title>WMS PRO · 殡葬物资管理系统</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.5/JsBarcode.all.min.js"></script>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script>
+tailwind.config = {
+  theme: {
+    extend: {
+      colors: {
+        slate: { 950: '#0a0e1a' },
+        brand: { DEFAULT:'#94a3b8', dim:'#475569', bright:'#cbd5e1' }
+      },
+      animation: {
+        'pulse-red':  'pulseRed 1.8s ease-in-out infinite',
+        'flash-green':'flashGreen .5s ease-in-out',
+      },
+      keyframes: {
+        pulseRed:   { '0%,100%':{ opacity:'1' }, '50%':{ opacity:'.3' } },
+        flashGreen: { '0%,100%':{ background:'transparent' }, '50%':{ background:'rgba(34,197,94,.35)' } },
+      }
+    }
+  }
+}
+</script>
+<style>
+/* ── Base ── */
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{font-family:'Noto Sans SC','PingFang SC',system-ui,sans-serif;background:#0a0e1a;color:#cbd5e1;min-height:100vh;overflow-x:hidden}
+
+/* ── Barcode gun trap ── */
+#gun-trap{position:fixed;left:-500px;top:-500px;width:1px;height:1px;opacity:0;border:none;background:transparent;outline:none;color:transparent;font-size:1px}
+
+/* ── Print zone (40×30mm) ── */
+#print-zone{display:none}
+@media print{
+  body *{visibility:hidden!important}
+  #print-zone,#print-zone *{visibility:visible!important}
+  #print-zone{position:fixed;left:0;top:0;width:40mm;height:30mm;background:#fff!important;display:flex!important;flex-direction:column;align-items:center;justify-content:center;padding:1.5mm}
+  @page{size:40mm 30mm;margin:0}
+}
+
+/* ── Low-stock breathe ── */
+.breathe-red{animation:pulseRed 1.8s ease-in-out infinite;color:#ef4444}
+@keyframes pulseRed{0%,100%{opacity:1}50%{opacity:.25}}
+
+/* ── Screen flash on scan ── */
+.scan-flash{animation:flashGreen .5s ease-in-out}
+@keyframes flashGreen{0%,100%{background:transparent}50%{background:rgba(34,197,94,.3)}}
+
+/* ── Scrollbar ── */
+::-webkit-scrollbar{width:3px;height:3px}
+::-webkit-scrollbar-track{background:#1e293b}
+::-webkit-scrollbar-thumb{background:#334155;border-radius:3px}
+
+/* ── Custom checkbox ── */
+input[type=checkbox]{accent-color:#64748b}
+
+/* ── Kit row qty input ── */
+.kit-qty{width:68px;text-align:center;background:#1e293b;border:1px solid #334155;border-radius:6px;padding:4px 6px;color:#e2e8f0;font-size:.9rem}
+.kit-qty:focus{outline:none;border-color:#64748b}
+
+/* ── Number input ── */
+input[type=number]{-moz-appearance:textfield}
+input[type=number]::-webkit-outer-spin-button,
+input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+</style>
+</head>
+<body class="bg-slate-950">
+
+<!-- Gun trap -->
+<input id="gun-trap" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+
+<!-- Print zone -->
+<div id="print-zone" style="font-family:Arial,sans-serif">
+  <div id="pz-name" style="font-size:9pt;font-weight:700;text-align:center;margin-bottom:1.5mm;word-break:break-all;max-width:36mm"></div>
+  <svg id="pz-svg"></svg>
+  <div id="pz-sku"  style="font-family:'Courier New',monospace;font-size:7pt;text-align:center;margin-top:1.5mm"></div>
+</div>
+
+<!-- Toast container -->
+<div id="toast" class="fixed bottom-5 right-4 z-[999] flex flex-col gap-2 pointer-events-none"></div>
+
+<!-- ═══════════════════════════════════════════════════════
+     LOGIN
+═══════════════════════════════════════════════════════ -->
+<div id="login-wrap" class="min-h-screen flex items-center justify-center p-5">
+  <div class="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-2xl p-8 shadow-2xl">
+    <!-- Logo -->
+    <div class="text-center mb-6">
+      <div class="text-3xl font-bold tracking-widest text-slate-300 font-mono">WMS PRO</div>
+      <div class="text-xs text-slate-500 tracking-[.3em] mt-1">殡葬物资管理系统</div>
+      <div class="w-16 h-px bg-slate-600 mx-auto mt-4"></div>
+    </div>
+
+    <!-- Role toggle -->
+    <div class="flex rounded-lg overflow-hidden border border-slate-700 mb-5">
+      <button id="rbtn-s" class="flex-1 py-3 text-sm font-medium transition-all bg-slate-800 text-green-400 border-b-2 border-green-500" onclick="setRole('staff')">
+        👷 员工登入
+      </button>
+      <button id="rbtn-a" class="flex-1 py-3 text-sm font-medium transition-all text-slate-500" onclick="setRole('admin')">
+        🔐 管理员
+      </button>
+    </div>
+
+    <div class="space-y-3">
+      <div>
+        <label class="block text-xs text-slate-400 mb-1.5 tracking-wider uppercase">用户名</label>
+        <input id="l-user" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-4 py-3 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-slate-400 h-14 text-base" placeholder="输入用户名" autocomplete="username">
+      </div>
+      <div>
+        <label class="block text-xs text-slate-400 mb-1.5 tracking-wider uppercase">密码</label>
+        <input id="l-pass" type="password" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-4 py-3 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-slate-400 h-14 text-base" placeholder="首次登录可留空" autocomplete="current-password">
+      </div>
+      <div id="key-grp" class="hidden">
+        <label class="block text-xs text-slate-400 mb-1.5 tracking-wider uppercase">管理员密钥</label>
+        <input id="l-key" type="password" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-4 py-3 text-slate-100 placeholder-slate-600 focus:outline-none focus:border-slate-400 h-14 text-base" placeholder="请输入密钥">
+      </div>
+      <button onclick="doLogin()" class="w-full h-16 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded-xl font-semibold text-base transition-all active:scale-95 mt-2">
+        进入系统
+      </button>
+      <div id="l-err" class="text-center text-red-400 text-sm min-h-[1.25rem]"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════
+     MAIN APP
+═══════════════════════════════════════════════════════ -->
+<div id="main-app" class="hidden min-h-screen flex flex-col">
+
+  <!-- HEADER -->
+  <header class="bg-slate-900/95 border-b border-slate-800 backdrop-blur sticky top-0 z-40 px-4 py-2.5 flex items-center justify-between gap-3">
+    <div>
+      <div class="font-mono text-slate-300 tracking-[.25em] text-sm leading-none">WMS PRO</div>
+      <div class="text-[.55rem] text-slate-600 tracking-[.2em] mt-0.5">殡葬专项 v3.0</div>
+    </div>
+    <div class="flex items-center gap-2.5">
+      <span id="sync-dot" class="w-2 h-2 rounded-full bg-green-500 shadow-[0_0_6px_rgba(74,222,128,.6)]" title="实时同步"></span>
+      <span id="hbadge" class="text-[.65rem] font-mono px-3 py-1 rounded-full border"></span>
+      <button onclick="doLogout()" class="text-slate-500 hover:text-slate-300 text-xs px-3 py-1.5 border border-slate-700 rounded-lg transition-colors">退出</button>
+    </div>
+  </header>
+
+  <!-- NAV TABS -->
+  <nav class="bg-slate-900 border-b border-slate-800 flex overflow-x-auto scrollbar-hide px-2">
+    <button class="ntab active" data-tab="t-op"    onclick="swTab(this)">📦 出入库</button>
+    <button class="ntab"        data-tab="t-inv"   onclick="swTab(this)">🗄 库存</button>
+    <button class="ntab"        data-tab="t-hist"  onclick="swTab(this)">📋 记录</button>
+    <button class="ntab ao"     data-tab="t-rpt"   onclick="swTab(this)">📊 报表</button>
+    <button class="ntab"        data-tab="t-goods" onclick="swTab(this)">
+      ⚙️ 货物管理 <span id="pend-dot" class="hidden w-2 h-2 bg-red-500 rounded-full inline-block ml-1"></span>
+    </button>
+    <button class="ntab ao"     data-tab="t-pkg"   onclick="swTab(this)">🎁 套餐管理</button>
+    <button class="ntab ao"     data-tab="t-users" onclick="swTab(this)">👥 人员授权</button>
+    <button class="ntab ao"     data-tab="t-low"   onclick="swTab(this)">⚠️ 低库存</button>
+  </nav>
+
+  <style>
+    .ntab{flex:0 0 auto;padding:11px 14px;background:transparent;border:none;border-bottom:2px solid transparent;color:#475569;font-size:.78rem;font-weight:500;cursor:pointer;transition:all .15s;white-space:nowrap;min-height:44px;display:flex;align-items:center;gap:4px}
+    .ntab:hover{color:#94a3b8}
+    .ntab.active{color:#94a3b8;border-bottom-color:#64748b}
+  </style>
+
+  <!-- CONTENT -->
+  <div class="flex-1 p-3 max-w-3xl mx-auto w-full pb-10" id="content-wrap">
+
+    <!-- ═══ TAB: 出入库 ═══ -->
+    <div id="t-op" class="tc space-y-3">
+      <!-- Gun ready notice -->
+      <div class="bg-slate-800/50 border border-slate-700 rounded-xl px-4 py-2.5 text-slate-400 text-xs flex items-center gap-2">
+        🔫 <span>扫码枪已就绪 — 直接扫描自动填充，无需点击输入框</span>
+      </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <div class="text-slate-400 text-sm font-semibold mb-3 flex items-center gap-2">📦 出入库操作</div>
+
+        <!-- Type toggle -->
+        <div class="flex gap-2.5 mb-4">
+          <button id="ob-in"  onclick="setOp('in')"  class="opbtn in  flex-1 h-16 rounded-xl border-2 font-bold text-base transition-all border-slate-700 bg-slate-800/60 text-slate-500">↓ 入库 IN</button>
+          <button id="ob-out" onclick="setOp('out')" class="opbtn out flex-1 h-16 rounded-xl border-2 font-bold text-base transition-all border-slate-700 bg-slate-800/60 text-slate-500">↑ 出库 OUT</button>
+        </div>
+        <style>
+          .opbtn.in.active{border-color:#22c55e!important;color:#22c55e!important;background:rgba(34,197,94,.08)!important;box-shadow:0 0 20px rgba(34,197,94,.18)}
+          .opbtn.out.active{border-color:#f59e0b!important;color:#f59e0b!important;background:rgba(245,158,11,.07)!important;box-shadow:0 0 20px rgba(245,158,11,.18)}
+        </style>
+
+        <!-- Package quick-pick -->
+        <div id="pkg-quickpick-row" class="mb-3">
+          <label class="block text-xs text-slate-500 mb-1.5 tracking-wider uppercase">🎁 一键套餐（出库时使用）</label>
+          <select id="pkg-sel" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 h-14 text-slate-300 focus:outline-none focus:border-slate-500 text-sm" onchange="onPkgSelect()">
+            <option value="">-- 不使用套餐 / 单品操作 --</option>
+          </select>
+        </div>
+
+        <!-- Single item select -->
+        <div id="single-item-row" class="mb-3">
+          <label class="block text-xs text-slate-500 mb-1.5 tracking-wider uppercase">选择物品（单品操作）</label>
+          <select id="op-sel" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 h-14 text-slate-300 focus:outline-none focus:border-slate-500 text-sm" onchange="onSel()">
+            <option value="">-- 选择库存物品 --</option>
+          </select>
+        </div>
+
+        <!-- ─── PACKAGE ITEM LIST (动态渲染) ─── -->
+        <div id="pkg-items-section" class="hidden mb-3">
+          <div class="text-xs text-slate-500 mb-2 tracking-wider uppercase flex items-center justify-between">
+            <span>套餐物品列表 — <span class="text-amber-400">可修改数量</span></span>
+            <button onclick="resetPkgQty()" class="text-[.65rem] text-slate-600 hover:text-slate-400 border border-slate-700 rounded px-2 py-0.5">重置数量</button>
+          </div>
+          <div id="pkg-items-list" class="space-y-2"></div>
+          <!-- Package subtotal (admin only) -->
+          <div id="pkg-subtotal-row" class="hidden mt-3 bg-slate-800/60 border border-slate-700 rounded-lg px-4 py-3 text-sm">
+            <div class="flex justify-between items-center">
+              <span class="text-slate-400">套餐采购原价小计</span>
+              <span id="pkg-subtotal" class="font-mono text-green-400 text-base">RM 0.00</span>
+            </div>
+          </div>
+        </div>
+
+        <hr class="border-slate-800 my-3">
+
+        <!-- Common fields -->
+        <div class="grid grid-cols-2 gap-2.5 mb-3">
+          <div>
+            <label class="block text-xs text-slate-500 mb-1.5 uppercase tracking-wider">场次/逝者姓名</label>
+            <input id="op-deceased" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 h-14 text-slate-200 placeholder-slate-600 focus:outline-none focus:border-slate-500 text-sm" placeholder="逝者姓名或场次号">
+          </div>
+          <div>
+            <label class="block text-xs text-slate-500 mb-1.5 uppercase tracking-wider">操作人 <span class="text-red-400">*</span></label>
+            <input id="op-opr" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 h-14 text-slate-200 placeholder-slate-600 focus:outline-none focus:border-slate-500 text-sm" placeholder="操作人姓名">
+          </div>
+        </div>
+
+        <!-- Single item fields -->
+        <div id="single-fields" class="space-y-2.5 mb-3">
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-xs text-slate-500 mb-1.5 uppercase tracking-wider">物品名称</label>
+              <input id="op-name" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 h-14 text-slate-200 placeholder-slate-600 focus:outline-none focus:border-slate-500 text-sm" placeholder="货物名称">
+            </div>
+            <div>
+              <label class="block text-xs text-slate-500 mb-1.5 uppercase tracking-wider">SKU 编号</label>
+              <input id="op-sku" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 h-14 text-slate-400 focus:outline-none text-sm font-mono" placeholder="自动填入" readonly>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-xs text-slate-500 mb-1.5 uppercase tracking-wider">数量 <span class="text-red-400">*</span></label>
+              <div class="flex">
+                <button onclick="adjQ(-1)" class="w-12 h-14 bg-slate-700 rounded-l-lg border border-slate-600 text-xl text-slate-300 hover:bg-slate-600 transition-colors flex items-center justify-center">−</button>
+                <input id="op-qty" type="number" value="1" min="1" class="flex-1 h-14 bg-slate-800 border-y border-slate-700 text-center text-slate-200 text-lg font-mono focus:outline-none">
+                <button onclick="adjQ(1)"  class="w-12 h-14 bg-slate-700 rounded-r-lg border border-slate-600 text-xl text-slate-300 hover:bg-slate-600 transition-colors flex items-center justify-center">+</button>
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs text-slate-500 mb-1.5 uppercase tracking-wider">单位</label>
+              <input id="op-unit" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 h-14 text-slate-200 focus:outline-none focus:border-slate-500 text-sm" placeholder="件 / 套 / 张">
+            </div>
+          </div>
+          <!-- Admin: cost price -->
+          <div id="op-cost-row" class="hidden">
+            <label class="block text-xs text-slate-500 mb-1.5 uppercase tracking-wider flex items-center gap-2">💰 原价 <span class="bg-amber-900/40 text-amber-400 text-[.58rem] px-2 py-0.5 rounded-full border border-amber-700/40">Admin Only</span></label>
+            <div class="flex items-center bg-slate-800 border border-slate-700 rounded-lg overflow-hidden h-14">
+              <span class="px-3 text-slate-500 text-sm font-mono border-r border-slate-700 h-full flex items-center">RM</span>
+              <input id="op-cost" type="number" step="0.01" value="0.00" class="flex-1 bg-transparent px-3 text-slate-200 focus:outline-none text-sm">
+            </div>
+          </div>
+        </div>
+
+        <div class="mb-3">
+          <label class="block text-xs text-slate-500 mb-1.5 uppercase tracking-wider">用途 / 目的地 <span class="text-red-400">*</span></label>
+          <input id="op-use" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 h-14 text-slate-200 placeholder-slate-600 focus:outline-none focus:border-slate-500 text-sm" placeholder="例：灵堂布置 / 火化仪式 / A区">
+        </div>
+        <div class="mb-3">
+          <label class="block text-xs text-slate-500 mb-1.5 uppercase tracking-wider">备注</label>
+          <textarea id="op-rem" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-3 text-slate-200 placeholder-slate-600 focus:outline-none focus:border-slate-500 text-sm resize-none h-20" placeholder="备注信息…"></textarea>
+        </div>
+
+        <div id="op-result"></div>
+
+        <div class="flex gap-2.5 mt-3">
+          <button onclick="openCamScan()" class="w-14 h-16 bg-slate-800 border border-slate-700 rounded-xl text-xl text-slate-400 hover:text-slate-200 transition-colors flex items-center justify-center flex-shrink-0" title="摄像头扫码">📷</button>
+          <button id="op-cbtn" onclick="doOp()" class="flex-1 h-16 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded-xl font-bold text-base transition-all active:scale-95">✅ 确认入库</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══ TAB: 库存 ═══ -->
+    <div id="t-inv" class="tc hidden space-y-3">
+      <div id="stat-row" class="grid grid-cols-2 gap-2.5 sm:grid-cols-4"></div>
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <div class="text-slate-400 text-sm font-semibold mb-3">库存总览</div>
+        <div class="flex gap-2 mb-3">
+          <input id="inv-q" class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 h-12 text-slate-200 placeholder-slate-600 focus:outline-none focus:border-slate-500 text-sm" placeholder="搜索名称/SKU/分类…" oninput="renderInv()">
+          <button onclick="loadAll()" class="w-12 h-12 bg-slate-800 border border-slate-700 rounded-lg text-slate-400 hover:text-slate-200 transition-colors flex items-center justify-center text-lg">🔄</button>
+        </div>
+        <div id="inv-list"></div>
+      </div>
+    </div>
+
+    <!-- ═══ TAB: 记录 ═══ -->
+    <div id="t-hist" class="tc hidden space-y-3">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <div class="text-slate-400 text-sm font-semibold mb-3">出入库记录</div>
+        <div class="grid grid-cols-2 gap-2 mb-3">
+          <div><label class="text-xs text-slate-500 mb-1 block uppercase tracking-wider">开始日期</label><input id="h-s" type="date" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 h-12 text-slate-200 focus:outline-none text-sm"></div>
+          <div><label class="text-xs text-slate-500 mb-1 block uppercase tracking-wider">结束日期</label><input id="h-e" type="date" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 h-12 text-slate-200 focus:outline-none text-sm"></div>
+        </div>
+        <div class="flex gap-2 mb-3">
+          <input id="h-q" class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 h-12 text-slate-200 placeholder-slate-600 focus:outline-none text-sm" placeholder="搜索物品/场次/逝者…">
+          <select id="h-t" class="bg-slate-800 border border-slate-700 rounded-lg px-3 h-12 text-slate-300 focus:outline-none text-sm">
+            <option value="">全部</option><option value="in">入库</option><option value="out">出库</option>
+          </select>
+          <button onclick="loadTxns().then(renderHist)" class="h-12 px-4 bg-slate-800 border border-slate-700 rounded-lg text-slate-300 hover:text-slate-100 text-sm transition-colors">筛选</button>
+        </div>
+        <div id="hist-list"></div>
+      </div>
+    </div>
+
+    <!-- ═══ TAB: 报表 (Admin) ═══ -->
+    <div id="t-rpt" class="tc hidden space-y-3">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <div class="text-slate-400 text-sm font-semibold mb-3">采购成本报表</div>
+        <div class="flex gap-2 flex-wrap mb-3">
+          <button onclick="setPeriod('today')" class="h-10 px-3 bg-slate-800 border border-slate-700 rounded-lg text-slate-400 hover:text-slate-200 text-xs transition-colors">今日</button>
+          <button onclick="setPeriod('month')" class="h-10 px-3 bg-slate-800 border border-slate-700 rounded-lg text-slate-400 hover:text-slate-200 text-xs transition-colors">本月</button>
+          <button onclick="setPeriod('half')"  class="h-10 px-3 bg-slate-800 border border-slate-700 rounded-lg text-slate-400 hover:text-slate-200 text-xs transition-colors">近半年</button>
+          <button onclick="setPeriod('year')"  class="h-10 px-3 bg-slate-800 border border-slate-700 rounded-lg text-slate-400 hover:text-slate-200 text-xs transition-colors">本年</button>
+        </div>
+        <div class="grid grid-cols-2 gap-2 mb-3">
+          <div><label class="text-xs text-slate-500 mb-1 block uppercase tracking-wider">开始</label><input id="r-s" type="date" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 h-12 text-slate-200 focus:outline-none text-sm"></div>
+          <div><label class="text-xs text-slate-500 mb-1 block uppercase tracking-wider">结束</label><input id="r-e" type="date" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 h-12 text-slate-200 focus:outline-none text-sm"></div>
+        </div>
+        <div class="flex gap-2 mb-4">
+          <button onclick="genRpt()" class="h-12 px-5 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded-xl text-sm font-medium transition-all active:scale-95">📊 生成报表</button>
+          <button onclick="expExcel()" class="h-12 px-5 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded-xl text-sm font-medium transition-all active:scale-95">📥 导出 Excel</button>
+        </div>
+        <div id="rpt-area"></div>
+      </div>
+    </div>
+
+    <!-- ═══ TAB: 货物管理 ═══ -->
+    <div id="t-goods" class="tc hidden space-y-3">
+      <!-- Sub-tabs -->
+      <div class="flex gap-0 border border-slate-700 rounded-xl overflow-hidden">
+        <button class="stab active flex-1 py-2.5 text-xs font-medium transition-all" id="st-items"   onclick="swSub('items')">📦 货物列表</button>
+        <button class="stab flex-1 py-2.5 text-xs font-medium transition-all" id="st-pend"    onclick="swSub('pend')">⏳ 待审核 <span id="pend-cnt" class="hidden"></span></button>
+        <button class="stab ao flex-1 py-2.5 text-xs font-medium transition-all" id="st-cats"  onclick="swSub('cats')">🏷 分类</button>
+        <button class="stab flex-1 py-2.5 text-xs font-medium transition-all" id="st-add"     onclick="swSub('add')">➕ 新增</button>
+      </div>
+      <style>
+        .stab{background:transparent;border:none;color:#475569;cursor:pointer;min-height:40px}
+        .stab.active{background:rgba(100,116,139,.12);color:#94a3b8;box-shadow:inset 0 -2px 0 #64748b}
+      </style>
+
+      <!-- Goods list -->
+      <div id="sub-items">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <div class="flex gap-2 mb-3">
+            <input id="gm-q" class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 h-12 text-slate-200 placeholder-slate-600 focus:outline-none text-sm" placeholder="搜索…" oninput="renderGoods()">
+          </div>
+          <div id="gm-list"></div>
+        </div>
+      </div>
+
+      <!-- Pending -->
+      <div id="sub-pend" class="hidden">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <div class="text-slate-400 text-sm font-semibold mb-3">待审核货物</div>
+          <div id="pend-list"></div>
+        </div>
+      </div>
+
+      <!-- Categories -->
+      <div id="sub-cats" class="hidden ao">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <div class="text-slate-400 text-sm font-semibold mb-3">分类管理</div>
+          <div class="flex gap-2 mb-3">
+            <input id="cat-inp" class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 h-12 text-slate-200 placeholder-slate-600 focus:outline-none text-sm" placeholder="新分类名称">
+            <button onclick="addCat()" class="h-12 px-4 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded-xl text-sm transition-all active:scale-95">➕ 新增</button>
+          </div>
+          <div id="cat-list" class="space-y-2"></div>
+        </div>
+      </div>
+
+      <!-- Add item -->
+      <div id="sub-add" class="hidden">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <div class="text-slate-400 text-sm font-semibold mb-3" id="gf-title">➕ 新增货物</div>
+          <input type="hidden" id="gf-eid">
+          <div class="grid grid-cols-2 gap-2.5 mb-3">
+            <div><label class="text-xs text-slate-500 mb-1.5 block uppercase tracking-wider">SKU <span class="text-red-400">*</span></label><input id="gf-sku" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 h-14 text-slate-200 placeholder-slate-600 focus:outline-none text-sm" placeholder="SKU-001"></div>
+            <div><label class="text-xs text-slate-500 mb-1.5 block uppercase tracking-wider">名称 <span class="text-red-400">*</span></label><input id="gf-name" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 h-14 text-slate-200 placeholder-slate-600 focus:outline-none text-sm" placeholder="物品名称"></div>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5 mb-3">
+            <div><label class="text-xs text-slate-500 mb-1.5 block uppercase tracking-wider">单位</label><input id="gf-unit" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 h-14 text-slate-200 focus:outline-none text-sm" placeholder="件/套/张"></div>
+            <div><label class="text-xs text-slate-500 mb-1.5 block uppercase tracking-wider">分类</label><select id="gf-cat" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 h-14 text-slate-300 focus:outline-none text-sm"><option value="">-- 选择 --</option></select></div>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5 mb-3">
+            <div>
+              <label class="text-xs text-slate-500 mb-1.5 block uppercase tracking-wider">初始库存</label>
+              <input id="gf-stock" type="number" value="0" min="0" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 h-14 text-slate-200 focus:outline-none text-sm">
+            </div>
+            <div>
+              <label class="text-xs text-slate-500 mb-1.5 block uppercase tracking-wider">低库存阈值</label>
+              <input id="gf-min" type="number" value="10" min="0" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 h-14 text-slate-200 focus:outline-none text-sm">
+            </div>
+          </div>
+          <div id="gf-cost-row" class="hidden mb-3">
+            <label class="text-xs text-slate-500 mb-1.5 block uppercase tracking-wider flex items-center gap-2">原价 Cost <span class="bg-amber-900/40 text-amber-400 text-[.58rem] px-2 py-0.5 rounded-full border border-amber-700/40">Admin Only</span></label>
+            <div class="flex items-center bg-slate-800 border border-slate-700 rounded-lg overflow-hidden h-14">
+              <span class="px-3 text-slate-500 text-sm font-mono border-r border-slate-700 h-full flex items-center">RM</span>
+              <input id="gf-cost" type="number" step="0.01" value="0" class="flex-1 bg-transparent px-3 text-slate-200 focus:outline-none text-sm">
+            </div>
+          </div>
+          <div class="flex gap-2 mt-2">
+            <button id="gf-submit" onclick="submitGoods()" class="flex-1 h-16 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded-xl font-bold text-base transition-all active:scale-95">➕ 新增货物</button>
+            <button id="gf-cancel" onclick="cancelGEdit()" class="hidden h-16 px-5 bg-slate-800 border border-slate-700 text-slate-400 rounded-xl text-sm transition-all">取消</button>
+          </div>
+          <div class="mt-3 bg-slate-800/50 border border-slate-700 rounded-lg px-4 py-3 text-xs text-green-500/80">
+            💡 员工新增货物状态为「待审核」，管理员审核通过后方可出入库
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══ TAB: 套餐管理 (Admin) ═══ -->
+    <div id="t-pkg" class="tc hidden space-y-3">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <div class="text-slate-400 text-sm font-semibold mb-3">套餐管理</div>
+        <!-- Create package -->
+        <div class="bg-slate-800/60 border border-slate-700 rounded-xl p-4 mb-4">
+          <div class="text-xs text-slate-400 font-semibold mb-3">➕ 新增套餐</div>
+          <input type="hidden" id="pk-eid">
+          <div class="grid grid-cols-2 gap-2.5 mb-3">
+            <div><label class="text-xs text-slate-500 mb-1 block uppercase tracking-wider">套餐名称 <span class="text-red-400">*</span></label><input id="pk-name" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 h-12 text-slate-200 placeholder-slate-600 focus:outline-none text-sm" placeholder="例：五七配套"></div>
+            <div><label class="text-xs text-slate-500 mb-1 block uppercase tracking-wider">说明</label><input id="pk-desc" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 h-12 text-slate-200 focus:outline-none text-sm" placeholder="套餐简介"></div>
+          </div>
+          <!-- Product picker for package -->
+          <div class="mb-3">
+            <label class="text-xs text-slate-500 mb-1.5 block uppercase tracking-wider">添加物品到套餐</label>
+            <div class="flex gap-2 mb-2">
+              <select id="pk-prod-sel" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 h-12 text-slate-300 focus:outline-none text-sm">
+                <option value="">-- 选择物品 --</option>
+              </select>
+              <input id="pk-prod-qty" type="number" value="1" min="1" class="w-20 bg-slate-900 border border-slate-700 rounded-lg px-3 h-12 text-slate-200 text-center focus:outline-none text-sm font-mono">
+              <button onclick="pkgAddItem()" class="h-12 px-4 bg-slate-700 hover:bg-slate-600 text-slate-200 rounded-lg text-sm transition-all active:scale-95">添加</button>
+            </div>
+            <div id="pk-item-list" class="space-y-1.5 min-h-[40px]"></div>
+          </div>
+          <div class="flex gap-2">
+            <button id="pk-submit" onclick="submitPkg()" class="flex-1 h-12 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded-xl text-sm font-medium transition-all active:scale-95">💾 保存套餐</button>
+            <button id="pk-cancel" onclick="cancelPkgEdit()" class="hidden h-12 px-5 bg-slate-800 border border-slate-700 text-slate-400 rounded-xl text-sm">取消</button>
+          </div>
+        </div>
+        <!-- Package list -->
+        <div id="pkg-list" class="space-y-2"></div>
+      </div>
+    </div>
+
+    <!-- ═══ TAB: 人员授权 (Admin) ═══ -->
+    <div id="t-users" class="tc hidden space-y-3">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <div class="text-slate-400 text-sm font-semibold mb-3">人员授权管理</div>
+        <!-- Create user -->
+        <div class="bg-slate-800/60 border border-slate-700 rounded-xl p-4 mb-4">
+          <div class="text-xs text-slate-400 font-semibold mb-3">➕ 新增账号</div>
+          <div class="grid grid-cols-2 gap-2.5 mb-2.5">
+            <div><label class="text-xs text-slate-500 mb-1 block uppercase tracking-wider">用户名 *</label><input id="nu-user" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 h-12 text-slate-200 placeholder-slate-600 focus:outline-none text-sm" placeholder="用户名"></div>
+            <div><label class="text-xs text-slate-500 mb-1 block uppercase tracking-wider">密码</label><input id="nu-pass" type="password" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 h-12 text-slate-200 focus:outline-none text-sm" placeholder="留空不设密码"></div>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5 mb-3">
+            <div><label class="text-xs text-slate-500 mb-1 block uppercase tracking-wider">角色</label>
+              <select id="nu-role" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 h-12 text-slate-300 focus:outline-none text-sm">
+                <option value="staff">员工 Staff</option>
+                <option value="admin">管理员 Admin</option>
+              </select>
+            </div>
+            <div><label class="text-xs text-slate-500 mb-1 block uppercase tracking-wider">备注</label><input id="nu-note" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 h-12 text-slate-200 focus:outline-none text-sm" placeholder="职位/部门"></div>
+          </div>
+          <button onclick="createUser()" class="w-full h-12 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded-xl text-sm font-medium transition-all active:scale-95">➕ 创建账号</button>
+        </div>
+        <div id="user-list"></div>
+        <!-- Permission table -->
+        <div class="mt-4 border border-slate-700 rounded-xl overflow-hidden">
+          <div class="bg-slate-800/60 px-4 py-2 text-xs text-slate-400 font-semibold">权限对照表</div>
+          <table class="w-full text-xs"><tbody>
+            <tr class="border-t border-slate-800"><td class="px-4 py-2.5 text-slate-300">出入库操作</td><td class="px-4 py-2.5 text-green-400">✅ 员工 + 管理员</td></tr>
+            <tr class="border-t border-slate-800"><td class="px-4 py-2.5 text-slate-300">查看/修改价格</td><td class="px-4 py-2.5 text-amber-400">🔒 仅管理员（后端物理隔离）</td></tr>
+            <tr class="border-t border-slate-800"><td class="px-4 py-2.5 text-slate-300">套餐创建/编辑</td><td class="px-4 py-2.5 text-amber-400">🔒 仅管理员</td></tr>
+            <tr class="border-t border-slate-800"><td class="px-4 py-2.5 text-slate-300">审核货物</td><td class="px-4 py-2.5 text-amber-400">🔒 仅管理员</td></tr>
+            <tr class="border-t border-slate-800"><td class="px-4 py-2.5 text-slate-300">软删除（Soft Delete）</td><td class="px-4 py-2.5 text-amber-400">🔒 仅管理员 + 审计日志</td></tr>
+            <tr class="border-t border-slate-800"><td class="px-4 py-2.5 text-slate-300">报表导出 Excel</td><td class="px-4 py-2.5 text-amber-400">🔒 仅管理员</td></tr>
+          </tbody></table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ═══ TAB: 低库存预警 ═══ -->
+    <div id="t-low" class="tc hidden space-y-3">
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+        <div class="flex items-center justify-between mb-3">
+          <div class="text-slate-400 text-sm font-semibold">⚠️ 低库存预警看板</div>
+          <button onclick="loadLow()" class="h-9 px-4 bg-slate-800 border border-slate-700 rounded-lg text-slate-300 text-xs hover:text-slate-100 transition-colors">刷新</button>
+        </div>
+        <div id="low-list"></div>
+      </div>
+    </div>
+
+  </div><!-- /content-wrap -->
+</div><!-- /main-app -->
+
+<!-- ══════════════ MODALS ══════════════ -->
+
+<!-- Camera scan -->
+<div id="m-scan" class="hidden fixed inset-0 bg-black/90 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+  <div class="bg-slate-900 border border-slate-700 rounded-2xl p-5 w-full max-w-sm">
+    <div class="text-slate-300 font-semibold mb-3">📷 摄像头扫码</div>
+    <div class="rounded-xl overflow-hidden border border-slate-700"><div id="reader"></div></div>
+    <div id="scan-st" class="text-center text-slate-500 text-sm py-3">初始化摄像头…</div>
+    <button onclick="closeCamScan()" class="w-full h-14 bg-slate-800 border border-slate-700 text-slate-400 rounded-xl text-sm transition-colors hover:text-slate-200 mt-1">取消</button>
+  </div>
+</div>
+
+<!-- Confirm delete -->
+<div id="m-del" class="hidden fixed inset-0 bg-black/90 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+  <div class="bg-slate-900 border border-slate-700 rounded-2xl p-6 w-full max-w-xs text-center">
+    <div class="text-4xl mb-3">⚠️</div>
+    <div class="text-red-400 font-bold text-lg mb-2">确认删除</div>
+    <div id="del-msg" class="text-slate-400 text-sm mb-1 leading-relaxed"></div>
+    <div class="text-red-500/70 text-xs mb-5">此操作执行软删除并记录审计日志</div>
+    <div class="flex gap-3">
+      <button onclick="closeMod('m-del')" class="flex-1 h-14 bg-slate-800 border border-slate-700 text-slate-400 rounded-xl text-sm hover:text-slate-200 transition-colors">取消</button>
+      <button id="del-yes" class="flex-1 h-14 bg-red-900/60 border border-red-700 text-red-300 rounded-xl text-sm hover:bg-red-800/60 transition-colors font-semibold">确认删除</button>
+    </div>
+  </div>
+</div>
+
+<!-- Barcode label -->
+<div id="m-bc" class="hidden fixed inset-0 bg-black/90 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+  <div class="bg-slate-900 border border-slate-700 rounded-2xl p-5 w-full max-w-sm text-center">
+    <div class="text-slate-300 font-semibold mb-4">🏷 货物标签 · 40×30mm</div>
+    <div class="flex justify-center mb-4">
+      <div id="bc-wrap" class="bg-white rounded-lg p-3 text-center w-[220px]">
+        <div id="bc-n" class="text-[11px] font-bold text-black mb-1 font-[Arial] break-all"></div>
+        <svg id="bc-svg"></svg>
+        <div id="bc-i" class="text-[9px] text-gray-600 mt-1 font-[Courier_New]"></div>
+      </div>
+    </div>
+    <div class="flex gap-2.5">
+      <button onclick="closeMod('m-bc')" class="flex-1 h-14 bg-slate-800 border border-slate-700 text-slate-400 rounded-xl text-sm hover:text-slate-200 transition-colors">关闭</button>
+      <button onclick="printLabel()" class="flex-1 h-14 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded-xl text-sm transition-all active:scale-95">🖨 打印标签</button>
+      <button onclick="downloadBC()" class="flex-1 h-14 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded-xl text-sm transition-all active:scale-95">⬇️ 下载 PNG</button>
+    </div>
+  </div>
+</div>
+
+<!-- Screen flash overlay -->
+<div id="scan-flash" class="hidden fixed inset-0 z-[9999] pointer-events-none"></div>
+
+<script>
+// ╔══════════════════════════════════════════════════════════
+//   STATE
+// ╚══════════════════════════════════════════════════════════
+const S = {
+  user:null, isAdmin:false,
+  prods:[], cats:[], pkgs:[], txns:[], users:[],
+  scanInst:null, opType:'in', sse:null,
+  // local cache for offline-friendly reads
+  _cache:{}
+};
+let lRole = 'staff';
+
+// ╔══════════════════════════════════════════════════════════
+//   BARCODE GUN — performance.now() timing (<30ms = gun)
+// ╚══════════════════════════════════════════════════════════
+(function initGun(){
+  const trap  = document.getElementById('gun-trap');
+  let buf='', times=[], lastT=0;
+  const MIN_LEN=3, SPEED_MS=30;  // chars arriving <30ms apart = scanner
+
+  // Keep trap focused unless user is in a real input/button
+  const isUI = el => el && el !== trap && (
+    el.matches('input:not(#gun-trap),textarea,select,button') || el.isContentEditable
+  );
+  document.addEventListener('focusin', e => { if(!isUI(e.target)) setTimeout(()=>trap.focus(),50); });
+  document.addEventListener('click',   e => { if(!isUI(e.target)) setTimeout(()=>trap.focus(),50); });
+  setTimeout(()=>trap.focus(), 500);
+
+  trap.addEventListener('keydown', e => {
+    if(e.key==='Enter'){
+      const val=buf.trim();
+      const isGun = times.length>=2 && (times[times.length-1]-times[0])/(times.length-1) < SPEED_MS;
+      buf=''; times=[];
+      if(val.length>=MIN_LEN && isGun && S.user) onGunScan(val);
+      return;
+    }
+    if(e.key.length===1){
+      const now=performance.now();
+      if(now-lastT>600 && buf.length>0){buf='';times=[];}
+      buf+=e.key; times.push(now); lastT=now;
+    }
+  });
+  trap.addEventListener('input',()=>{ trap.value=''; });
+})();
+
+function onGunScan(sku){
+  buzz(); flashGreen();
+  const prod = S.prods.find(p=>p.sku===sku && p.status==='approved');
+  if(!document.getElementById('t-op').classList.contains('hidden')){}
+  else swTabById('t-op');
+  if(prod){
+    document.getElementById('op-sel').value = prod.id;
+    onSel();
+    toast(`✅ 扫码枪：${prod.name}`, 'ok');
+  } else {
+    document.getElementById('op-sku').value  = sku;
+    document.getElementById('op-name').value = '';
+    toast(`⚠️ 未找到物品，SKU: ${sku}`, 'wn');
+  }
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   MULTI-SENSORY FEEDBACK
+// ╚══════════════════════════════════════════════════════════
+function buzz(){
+  try{ if(navigator.vibrate) navigator.vibrate(200); }catch(e){}
+  try{
+    const ctx=new(window.AudioContext||window.webkitAudioContext)();
+    const o=ctx.createOscillator(), g=ctx.createGain();
+    o.connect(g); g.connect(ctx.destination);
+    o.type='square';
+    o.frequency.setValueAtTime(1400,ctx.currentTime);
+    o.frequency.exponentialRampToValueAtTime(800,ctx.currentTime+.08);
+    g.gain.setValueAtTime(.16,ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+.22);
+    o.start(); o.stop(ctx.currentTime+.25);
+    setTimeout(()=>{try{ctx.close();}catch(e){}},600);
+  }catch(e){}
+}
+
+function flashGreen(){
+  const el=document.getElementById('scan-flash');
+  el.classList.remove('hidden');
+  el.style.background='rgba(34,197,94,.28)';
+  setTimeout(()=>{ el.style.background='transparent'; setTimeout(()=>el.classList.add('hidden'),300); },220);
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   SSE
+// ╚══════════════════════════════════════════════════════════
+function initSSE(){
+  if(S.sse) S.sse.close();
+  const es=new EventSource('/api/sse');
+  S.sse=es;
+  const dot=document.getElementById('sync-dot');
+  es.addEventListener('connected',()=>dot.classList.remove('opacity-30'));
+  es.addEventListener('products_updated',()=>loadProds().then(()=>{renderInv();renderGoods();fillProdSelects();updatePendBadge();}));
+  es.addEventListener('cats_updated',()=>loadCats().then(()=>{renderCats();fillCatSelects();}));
+  es.addEventListener('packages_updated',()=>loadPkgs().then(()=>{renderPkgList();fillPkgSelect();}));
+  es.onerror=()=>{ dot.classList.add('opacity-30'); setTimeout(initSSE,5000); };
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   API
+// ╚══════════════════════════════════════════════════════════
+async function api(path, method='GET', body=null){
+  const opts={method, credentials:'include', headers:{'Content-Type':'application/json'}};
+  if(body) opts.body=JSON.stringify(body);
+  const r=await fetch('/api'+path, opts);
+  const data=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(data.error||`HTTP ${r.status}`);
+  return data;
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   LOGIN
+// ╚══════════════════════════════════════════════════════════
+function setRole(r){
+  lRole=r;
+  const s=document.getElementById('rbtn-s'), a=document.getElementById('rbtn-a');
+  s.className='flex-1 py-3 text-sm font-medium transition-all '+(r==='staff'?'bg-slate-800 text-green-400 border-b-2 border-green-500':'text-slate-500');
+  a.className='flex-1 py-3 text-sm font-medium transition-all '+(r==='admin'?'bg-slate-800 text-blue-400 border-b-2 border-blue-500':'text-slate-500');
+  document.getElementById('key-grp').classList.toggle('hidden', r!=='admin');
+}
+
+async function doLogin(){
+  const username=document.getElementById('l-user').value.trim();
+  const password=document.getElementById('l-pass').value.trim();
+  const admin_key=document.getElementById('l-key').value.trim();
+  const errEl=document.getElementById('l-err');
+  if(!username){errEl.textContent='请输入用户名';return;}
+  errEl.textContent='';
+  try{
+    const res=await api('/login','POST',{username,password,role:lRole,admin_key});
+    S.user=res.username; S.isAdmin=res.is_admin;
+    afterLogin();
+  }catch(e){errEl.textContent=e.message;}
+}
+
+function afterLogin(){
+  document.getElementById('login-wrap').classList.add('hidden');
+  document.getElementById('main-app').classList.remove('hidden');
+  const hb=document.getElementById('hbadge');
+  hb.textContent=S.isAdmin?`👑 ADMIN · ${S.user}`:`👷 STAFF · ${S.user}`;
+  hb.className='text-[.65rem] font-mono px-3 py-1 rounded-full border '+(S.isAdmin?'bg-blue-900/20 border-blue-700/40 text-blue-300':'bg-green-900/20 border-green-700/40 text-green-300');
+  document.querySelectorAll('.ao').forEach(el=>el.style.display=S.isAdmin?'':'none');
+  document.getElementById('op-cost-row').style.display=S.isAdmin?'':'none';
+  document.getElementById('gf-cost-row').style.display=S.isAdmin?'':'none';
+  document.getElementById('op-opr').value=S.user;
+  loadAll().then(()=>{swTabById('t-op');initSSE();});
+  toast(`欢迎，${S.user}${S.isAdmin?' [管理员]':''}`, 'ok');
+}
+
+async function doLogout(){
+  await api('/logout','POST').catch(()=>{});
+  if(S.sse) S.sse.close();
+  S.user=null; S.isAdmin=false;
+  document.getElementById('login-wrap').classList.remove('hidden');
+  document.getElementById('main-app').classList.add('hidden');
+  ['l-user','l-pass','l-key'].forEach(id=>document.getElementById(id).value='');
+  document.getElementById('l-err').textContent='';
+  setRole('staff');
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   DATA LOADING (with local cache for weak-network)
+// ╚══════════════════════════════════════════════════════════
+async function loadAll(){
+  await Promise.all([loadProds(), loadCats(), loadPkgs(), loadTxns(),
+                     S.isAdmin?loadUsers():Promise.resolve()]);
+  renderStats(); renderInv(); renderGoods(); renderPending();
+  fillProdSelects(); fillCatSelects(); fillPkgSelect(); updatePendBadge();
+  if(S.isAdmin) renderUsers();
+}
+async function loadProds(){ S.prods=await api('/products?status=all'); saveCache('prods',S.prods); }
+async function loadCats(){  S.cats =await api('/categories'); saveCache('cats',S.cats); }
+async function loadPkgs(){  S.pkgs =await api('/packages'); saveCache('pkgs',S.pkgs); }
+async function loadTxns(){  S.txns =await api('/transactions?limit=300'); }
+async function loadUsers(){ if(S.isAdmin) S.users=await api('/users'); }
+async function loadLow(){
+  const data=await api('/products?low=1');
+  const el=document.getElementById('low-list');
+  if(!data.length){ el.innerHTML=emp('✅','库存充足，无预警物品'); return; }
+  el.innerHTML=data.map(p=>`
+    <div class="bg-slate-800/60 border border-red-900/50 rounded-xl p-3 mb-2 flex items-center justify-between gap-3">
+      <div>
+        <div class="text-slate-200 font-medium text-sm">${esc(p.name)}</div>
+        <div class="text-slate-500 text-xs font-mono">${esc(p.sku)} · ${esc(p.category_name||'—')}</div>
+      </div>
+      <div class="text-right flex-shrink-0">
+        <div class="text-red-400 font-mono font-bold text-xl breathe-red">${p.stock}</div>
+        <div class="text-slate-600 text-xs">/ ${p.min_stock} ${esc(p.unit)}</div>
+      </div>
+    </div>
+  `).join('');
+}
+
+function saveCache(k,v){ try{localStorage.setItem('wms_'+k, JSON.stringify(v));}catch(e){} }
+function loadCache(k){   try{return JSON.parse(localStorage.getItem('wms_'+k)||'null');}catch(e){return null;} }
+
+// ╔══════════════════════════════════════════════════════════
+//   TABS
+// ╚══════════════════════════════════════════════════════════
+function swTab(el){
+  document.querySelectorAll('.ntab').forEach(t=>t.classList.remove('active'));
+  document.querySelectorAll('.tc').forEach(c=>c.classList.add('hidden'));
+  el.classList.add('active');
+  const id=el.dataset.tab;
+  document.getElementById(id).classList.remove('hidden');
+  if(id==='t-inv')  { renderStats(); renderInv(); }
+  if(id==='t-hist') loadTxns().then(renderHist);
+  if(id==='t-goods'){ renderGoods(); renderPending(); renderCats(); }
+  if(id==='t-pkg')  { renderPkgList(); fillPkgProdSel(); }
+  if(id==='t-users'){ loadUsers().then(renderUsers); }
+  if(id==='t-low')  loadLow();
+}
+function swTabById(id){ const el=document.querySelector(`[data-tab="${id}"]`); if(el) swTab(el); }
+
+function swSub(sub){
+  ['items','pend','cats','add'].forEach(s=>{
+    document.getElementById('sub-'+s)?.classList.add('hidden');
+    document.getElementById('st-'+s)?.classList.remove('active');
+  });
+  document.getElementById('sub-'+sub)?.classList.remove('hidden');
+  document.getElementById('st-'+sub)?.classList.add('active');
+  if(sub==='pend') renderPending();
+  if(sub==='cats') renderCats();
+  if(sub==='items') renderGoods();
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   STATS
+// ╚══════════════════════════════════════════════════════════
+function renderStats(){
+  const appr=S.prods.filter(p=>p.status==='approved'&&!p.is_deleted);
+  const n=appr.length, qty=appr.reduce((s,p)=>s+p.stock,0);
+  const td=new Date().toLocaleDateString();
+  const todayOps=S.txns.filter(t=>new Date(t.timestamp).toLocaleDateString()===td).length;
+  const val=appr.reduce((s,p)=>s+(p.cost_price||0)*p.stock,0);
+  const lowCnt=appr.filter(p=>p.is_low).length;
+  const sc=(v,l,c)=>`<div class="bg-slate-900 border border-slate-800 rounded-xl p-3 text-center"><div class="font-mono text-2xl ${c} leading-none mb-1">${v}</div><div class="text-[.65rem] text-slate-500 uppercase tracking-wider">${l}</div></div>`;
+  document.getElementById('stat-row').innerHTML=
+    sc(n,'种类','text-blue-400')+
+    sc(qty,'总库存','text-green-400')+
+    sc(todayOps,'今日操作','text-amber-400')+
+    (S.isAdmin?sc(`RM ${val.toFixed(0)}`,'库存价值','text-purple-400'):sc(lowCnt,'⚠️低库存','text-red-400'));
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   INVENTORY
+// ╚══════════════════════════════════════════════════════════
+function renderInv(){
+  const q=(document.getElementById('inv-q')?.value||'').toLowerCase();
+  const ls=S.prods.filter(p=>p.status==='approved'&&!p.is_deleted&&(!q||p.sku.toLowerCase().includes(q)||p.name.toLowerCase().includes(q)||(p.category_name||'').toLowerCase().includes(q)));
+  const el=document.getElementById('inv-list');
+  if(!ls.length){el.innerHTML=emp('📦','暂无库存');return;}
+  el.innerHTML=ls.map(p=>`
+    <div class="bg-slate-800/50 border ${p.is_low?'border-red-900/50':'border-slate-700/50'} rounded-xl p-3 mb-2">
+      <div class="flex justify-between items-start gap-2">
+        <div class="flex-1">
+          <div class="text-slate-200 font-medium text-sm">${esc(p.name)}</div>
+          <div class="flex flex-wrap gap-1.5 items-center mt-1">
+            <span class="text-slate-500 text-xs font-mono">${esc(p.sku)}</span>
+            ${p.category_name?`<span class="bg-slate-700/60 text-slate-400 text-[.6rem] px-2 py-0.5 rounded-full">${esc(p.category_name)}</span>`:''}
+            ${S.isAdmin&&p.cost_price?`<span class="text-slate-500 text-xs">RM ${p.cost_price.toFixed(2)}</span>`:''}
+          </div>
+        </div>
+        <div class="text-right flex-shrink-0">
+          <div class="font-mono font-bold text-xl ${p.stock<=0?'text-red-400 breathe-red':p.is_low?'text-amber-400':'text-slate-200'}">${p.stock}</div>
+          <div class="text-slate-600 text-xs">${esc(p.unit)}</div>
+        </div>
+      </div>
+      ${p.is_low?`<div class="mt-1.5 text-xs text-red-400/70">⚠️ 库存不足（阈值 ${p.min_stock}）</div>`:''}
+      <div class="flex gap-1.5 mt-2.5 flex-wrap">
+        <button onclick="quickOp(${p.id},'in')" class="flex-1 min-w-[70px] h-10 bg-slate-700/60 border border-slate-600/60 rounded-lg text-slate-300 text-xs hover:bg-slate-700 transition-colors active:scale-95">📥 入库</button>
+        <button onclick="quickOp(${p.id},'out')" class="flex-1 min-w-[70px] h-10 bg-slate-700/60 border border-slate-600/60 rounded-lg text-slate-300 text-xs hover:bg-slate-700 transition-colors active:scale-95">📤 出库</button>
+        <button onclick="showBC('${esc(p.sku)}','${esc(p.name)}')" class="h-10 px-3 bg-slate-700/60 border border-slate-600/60 rounded-lg text-slate-400 text-xs hover:bg-slate-700 transition-colors active:scale-95">🏷</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+function quickOp(id,type){ swTabById('t-op'); document.getElementById('op-sel').value=id; onSel(); setOp(type); }
+
+// ╔══════════════════════════════════════════════════════════
+//   SELECTS
+// ╚══════════════════════════════════════════════════════════
+function fillProdSelects(){
+  ['op-sel'].forEach(sid=>{
+    const el=document.getElementById(sid); if(!el) return;
+    const v=el.value;
+    el.innerHTML='<option value="">-- 选择库存物品 --</option>';
+    S.prods.filter(p=>p.status==='approved'&&!p.is_deleted).forEach(p=>{
+      const o=document.createElement('option');
+      o.value=p.id; o.textContent=`${p.name}（${p.sku}）· 库存 ${p.stock} ${p.unit}`;
+      el.appendChild(o);
+    });
+    if(v) el.value=v;
+  });
+}
+
+function fillCatSelects(){
+  ['gf-cat'].forEach(sid=>{
+    const el=document.getElementById(sid); if(!el) return;
+    const v=el.value;
+    el.innerHTML='<option value="">-- 选择分类 --</option>';
+    S.cats.forEach(c=>{ const o=document.createElement('option'); o.value=c.id; o.textContent=c.name; el.appendChild(o); });
+    if(v) el.value=v;
+  });
+}
+
+function fillPkgSelect(){
+  const sel=document.getElementById('pkg-sel');
+  if(!sel) return;
+  const v=sel.value;
+  sel.innerHTML='<option value="">-- 不使用套餐 / 单品操作 --</option>';
+  S.pkgs.filter(p=>p.is_active).forEach(p=>{
+    const o=document.createElement('option'); o.value=p.id; o.textContent=`🎁 ${p.name}`;
+    sel.appendChild(o);
+  });
+  if(v) sel.value=v;
+}
+
+function fillPkgProdSel(){
+  const sel=document.getElementById('pk-prod-sel'); if(!sel) return;
+  sel.innerHTML='<option value="">-- 选择物品 --</option>';
+  S.prods.filter(p=>p.status==='approved'&&!p.is_deleted).forEach(p=>{
+    const o=document.createElement('option'); o.value=p.id; o.textContent=`${p.name}（${p.sku}）`;
+    sel.appendChild(o);
+  });
+}
+
+function onSel(){
+  const id=parseInt(document.getElementById('op-sel').value); if(!id) return;
+  const p=S.prods.find(x=>x.id===id); if(!p) return;
+  document.getElementById('op-name').value=p.name;
+  document.getElementById('op-sku').value=p.sku;
+  document.getElementById('op-unit').value=p.unit||'';
+  if(S.isAdmin) document.getElementById('op-cost').value=(p.cost_price||0).toFixed(2);
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   PACKAGE QUICK-PICK  ← 核心交互
+// ╚══════════════════════════════════════════════════════════
+let _pkgEditItems = [];  // [{product_id, sku, name, unit, default_qty, stock, cost_price}]
+
+function onPkgSelect(){
+  const pid=parseInt(document.getElementById('pkg-sel').value);
+  const singleRow=document.getElementById('single-item-row');
+  const singleFields=document.getElementById('single-fields');
+  const pkgSection=document.getElementById('pkg-items-section');
+
+  if(!pid){
+    // 单品模式
+    singleRow.classList.remove('hidden');
+    singleFields.classList.remove('hidden');
+    pkgSection.classList.add('hidden');
+    setOp(S.opType); // reset button label
+    return;
+  }
+
+  const pkg=S.pkgs.find(p=>p.id===pid);
+  if(!pkg) return;
+
+  // 切换到套餐模式
+  singleRow.classList.add('hidden');
+  singleFields.classList.add('hidden');
+  pkgSection.classList.remove('hidden');
+
+  // 渲染套餐物品列表（每行都有可修改的数量输入）
+  renderPkgItemsEditor(pkg.items || []);
+  updatePkgSubtotal();
+
+  // 出库按钮文字更新
+  const btn=document.getElementById('op-cbtn');
+  btn.textContent=`✅ 确认套餐出库：${pkg.name}`;
+  btn.className='flex-1 h-16 bg-amber-900/60 hover:bg-amber-800/60 border border-amber-700 text-amber-200 rounded-xl font-bold text-sm transition-all active:scale-95';
+}
+
+function renderPkgItemsEditor(items){
+  const el=document.getElementById('pkg-items-list');
+  if(!items.length){ el.innerHTML='<div class="text-slate-600 text-sm text-center py-3">套餐无物品</div>'; return; }
+
+  el.innerHTML=items.map((item,idx)=>{
+    // Lookup current stock
+    const p=S.prods.find(x=>x.sku===item.sku);
+    const curStock=p?p.stock:item.stock||0;
+    const stockColor=curStock<=(item.default_qty||1)?'text-red-400':'text-slate-400';
+    return `
+      <div class="flex items-center gap-2.5 bg-slate-800/60 border border-slate-700/60 rounded-xl px-3 py-2.5">
+        <div class="flex-1 min-w-0">
+          <div class="text-slate-200 text-sm font-medium truncate">${esc(item.name)}</div>
+          <div class="text-slate-500 text-xs font-mono flex items-center gap-2">
+            <span>${esc(item.sku)}</span>
+            <span class="${stockColor}">库存: ${curStock} ${esc(item.unit||'件')}</span>
+          </div>
+        </div>
+        <!-- 数量调节 -->
+        <div class="flex items-center gap-1 flex-shrink-0">
+          <button onclick="pkgAdjQty(${idx},-1)" class="w-8 h-8 bg-slate-700 rounded-lg text-slate-300 hover:bg-slate-600 transition-colors text-base flex items-center justify-center active:scale-90">−</button>
+          <input type="number" min="0" value="${item.default_qty||1}"
+                 id="pkg-qty-${idx}"
+                 class="kit-qty"
+                 onchange="updatePkgSubtotal()">
+          <button onclick="pkgAdjQty(${idx},1)" class="w-8 h-8 bg-slate-700 rounded-lg text-slate-300 hover:bg-slate-600 transition-colors text-base flex items-center justify-center active:scale-90">+</button>
+        </div>
+        ${S.isAdmin?`<div class="text-slate-500 text-xs text-right flex-shrink-0 min-w-[56px]">RM <span id="pkg-cost-${idx}">${((item.cost_price||0)*(item.default_qty||1)).toFixed(2)}</span></div>`:''}
+      </div>
+    `;
+  }).join('');
+
+  document.getElementById('pkg-subtotal-row').style.display=S.isAdmin?'':'none';
+}
+
+function pkgAdjQty(idx, delta){
+  const el=document.getElementById(`pkg-qty-${idx}`);
+  if(!el) return;
+  const v=Math.max(0, (parseInt(el.value)||0)+delta);
+  el.value=v;
+  updatePkgSubtotal();
+}
+
+function updatePkgSubtotal(){
+  if(!S.isAdmin) return;
+  const pid=parseInt(document.getElementById('pkg-sel').value);
+  if(!pid) return;
+  const pkg=S.pkgs.find(p=>p.id===pid);
+  if(!pkg||!pkg.items) return;
+  let total=0;
+  pkg.items.forEach((item,idx)=>{
+    const qEl=document.getElementById(`pkg-qty-${idx}`);
+    const cEl=document.getElementById(`pkg-cost-${idx}`);
+    const q=parseInt(qEl?.value||0);
+    const c=item.cost_price||0;
+    const sub=c*q;
+    total+=sub;
+    if(cEl) cEl.textContent=sub.toFixed(2);
+  });
+  document.getElementById('pkg-subtotal').textContent=`RM ${total.toFixed(2)}`;
+}
+
+function resetPkgQty(){
+  const pid=parseInt(document.getElementById('pkg-sel').value);
+  const pkg=S.pkgs.find(p=>p.id===pid);
+  if(!pkg||!pkg.items) return;
+  pkg.items.forEach((item,idx)=>{
+    const el=document.getElementById(`pkg-qty-${idx}`);
+    if(el) el.value=item.default_qty||1;
+  });
+  updatePkgSubtotal();
+  toast('已重置为套餐默认数量','in');
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   OPERATION
+// ╚══════════════════════════════════════════════════════════
+function setOp(type){
+  S.opType=type;
+  const bi=document.getElementById('ob-in'), bo=document.getElementById('ob-out');
+  bi.classList.toggle('active',type==='in');
+  bo.classList.toggle('active',type==='out');
+  const pid=parseInt(document.getElementById('pkg-sel').value);
+  if(!pid){
+    const btn=document.getElementById('op-cbtn');
+    if(type==='in'){ btn.textContent='✅ 确认入库'; btn.className='flex-1 h-16 bg-green-900/60 hover:bg-green-800/60 border border-green-700 text-green-200 rounded-xl font-bold text-base transition-all active:scale-95'; }
+    else           { btn.textContent='✅ 确认出库'; btn.className='flex-1 h-16 bg-amber-900/60 hover:bg-amber-800/60 border border-amber-700 text-amber-200 rounded-xl font-bold text-base transition-all active:scale-95'; }
+  }
+}
+function adjQ(d){ const el=document.getElementById('op-qty'); el.value=Math.max(1,(parseInt(el.value)||1)+d); }
+
+async function doOp(){
+  const pkgId=parseInt(document.getElementById('pkg-sel').value);
+  const deceased=document.getElementById('op-deceased').value.trim();
+  const opr=document.getElementById('op-opr').value.trim();
+  const usage=document.getElementById('op-use').value.trim();
+  const remark=document.getElementById('op-rem').value.trim();
+  if(!opr)   { toast('请填写操作人','er'); return; }
+  if(!usage) { toast('请填写用途/目的地','er'); return; }
+
+  if(pkgId){
+    // ─── 套餐批量出库 ───
+    const pkg=S.pkgs.find(p=>p.id===pkgId);
+    if(!pkg) return;
+    const items=[];
+    (pkg.items||[]).forEach((item,idx)=>{
+      const q=parseInt(document.getElementById(`pkg-qty-${idx}`)?.value||0);
+      if(q>0) items.push({sku:item.sku, qty:q});
+    });
+    if(!items.length){ toast('请至少保留一件物品数量>0','wn'); return; }
+    try{
+      const res=await api('/transactions/batch','POST',{
+        package_name:pkg.name, deceased_name:deceased,
+        usage, remark, operator:opr, items,
+      });
+      buzz(); flashGreen();
+      await loadProds(); fillProdSelects(); renderInv(); renderStats();
+      document.getElementById('op-result').innerHTML=resultBox(`✅ 套餐出库成功：${pkg.name}`,`共 ${res.count} 种物品`,'amber');
+      toast(`套餐出库完成：${pkg.name}`,'ok');
+    }catch(e){ toast(e.message,'er'); }
+    return;
+  }
+
+  // ─── 单品出入库 ───
+  const sku=document.getElementById('op-sku').value.trim();
+  const qty=parseInt(document.getElementById('op-qty').value)||0;
+  if(!sku)  { toast('请先选择物品','er'); return; }
+  if(qty<=0){ toast('数量必须 > 0','er'); return; }
+  try{
+    const res=await api('/transactions','POST',{
+      sku, qty, type:S.opType, usage,
+      deceased_name:deceased, remark, operator:opr,
+    });
+    buzz(); flashGreen();
+    const idx=S.prods.findIndex(p=>p.sku===sku);
+    if(idx>=0) S.prods[idx].stock=res.stock_after;
+    fillProdSelects(); renderInv(); renderStats();
+    const lbl=S.opType==='in'?'入库':'出库';
+    document.getElementById('op-result').innerHTML=resultBox(
+      `✅ ${lbl}成功：${esc(res.product_name)}`,
+      `数量: ${qty} · 当前库存: ${res.stock_after}${S.isAdmin?` · 费用: RM ${(res.cost_subtotal||0).toFixed(2)}`:''}`,
+      S.opType==='in'?'green':'amber'
+    );
+    toast(`${lbl}：${res.product_name} × ${qty}`,'ok');
+  }catch(e){ toast(e.message,'er'); }
+}
+
+function resultBox(title,sub,color){
+  const map={green:'bg-green-900/30 border-green-700/50 text-green-300',amber:'bg-amber-900/30 border-amber-700/50 text-amber-300'};
+  return `<div class="${map[color]||map.green} border rounded-xl px-4 py-3 mt-3 text-sm">
+    <div class="font-semibold">${title}</div>
+    <div class="text-xs mt-1 opacity-80">${sub}</div>
+  </div>`;
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   GOODS MANAGEMENT
+// ╚══════════════════════════════════════════════════════════
+function updatePendBadge(){
+  const cnt=S.prods.filter(p=>p.status==='pending'&&!p.is_deleted).length;
+  document.getElementById('pend-dot').classList.toggle('hidden',cnt===0);
+}
+
+function renderGoods(){
+  const q=(document.getElementById('gm-q')?.value||'').toLowerCase();
+  const ls=S.prods.filter(p=>p.status==='approved'&&!p.is_deleted&&(!q||p.sku.toLowerCase().includes(q)||p.name.toLowerCase().includes(q)));
+  const el=document.getElementById('gm-list');
+  if(!ls.length){el.innerHTML=emp('📦','暂无货物');return;}
+  el.innerHTML=ls.map(p=>`
+    <div class="bg-slate-800/50 border border-slate-700/50 rounded-xl p-3 mb-2">
+      <div class="flex justify-between items-start gap-2">
+        <div class="flex-1">
+          <div class="text-slate-200 font-medium text-sm">${esc(p.name)}</div>
+          <div class="text-slate-500 text-xs font-mono">${esc(p.sku)} ${p.category_name?`· <span class="bg-slate-700/60 text-slate-400 px-1.5 py-0.5 rounded-full text-[.6rem]">${esc(p.category_name)}</span>`:''}</div>
+          ${S.isAdmin?`<div class="text-xs text-slate-500 mt-0.5">原价 RM ${(p.cost_price||0).toFixed(2)} · 库存价值 RM ${((p.cost_price||0)*p.stock).toFixed(2)}</div>`:''}
+        </div>
+        <div class="text-right flex-shrink-0">
+          <div class="font-mono font-bold text-xl ${p.is_low?'text-amber-400':'text-slate-200'}">${p.stock}</div>
+          <div class="text-slate-600 text-xs">${esc(p.unit)}</div>
+        </div>
+      </div>
+      <div class="flex gap-1.5 mt-2.5 flex-wrap">
+        <button onclick="openGEdit(${p.id})" class="h-9 px-3 bg-slate-700/60 border border-slate-600/60 rounded-lg text-slate-300 text-xs hover:bg-slate-700 transition-colors">✏️ ${S.isAdmin?'编辑':'查看'}</button>
+        <button onclick="showBC('${esc(p.sku)}','${esc(p.name)}')" class="h-9 px-3 bg-slate-700/60 border border-slate-600/60 rounded-lg text-slate-400 text-xs hover:bg-slate-700 transition-colors">🏷 条码</button>
+        ${S.isAdmin?`<button onclick="delProd(${p.id},'${esc(p.name)}')" class="h-9 px-3 bg-red-900/30 border border-red-900/50 rounded-lg text-red-400 text-xs hover:bg-red-900/50 transition-colors">🗑 删除</button>`:''}
+      </div>
+    </div>
+  `).join('');
+}
+
+function renderPending(){
+  const ls=S.prods.filter(p=>p.status==='pending'&&!p.is_deleted);
+  const el=document.getElementById('pend-list');
+  if(!ls.length){el.innerHTML=emp('✅','暂无待审核货物');return;}
+  el.innerHTML=ls.map(p=>`
+    <div class="bg-slate-800/60 border border-yellow-900/40 rounded-xl p-3 mb-2">
+      <div class="flex items-start gap-2 justify-between">
+        <div class="flex-1">
+          <div class="flex items-center gap-2 mb-1"><span class="bg-yellow-900/40 text-yellow-400 text-xs px-2 py-0.5 rounded-full border border-yellow-700/40">待审核</span><span class="text-slate-200 font-medium text-sm">${esc(p.name)}</span></div>
+          <div class="text-slate-500 text-xs font-mono">${esc(p.sku)} · 初始库存 ${p.stock}</div>
+          <div class="text-slate-600 text-xs">提交人: ${esc(p.created_by)} · ${esc(p.created_at)}</div>
+        </div>
+      </div>
+      ${S.isAdmin?`<div class="flex gap-2 mt-2.5">
+        <button onclick="approveP(${p.id})" class="flex-1 h-10 bg-green-900/40 border border-green-700/40 text-green-300 rounded-xl text-xs hover:bg-green-900/60 transition-colors font-medium">✅ 审核通过</button>
+        <button onclick="delProd(${p.id},'${esc(p.name)}')" class="h-10 px-4 bg-red-900/30 border border-red-900/50 text-red-400 rounded-xl text-xs hover:bg-red-900/50 transition-colors">拒绝删除</button>
+      </div>`:`<div class="text-xs text-slate-600 mt-2">等待管理员审核…</div>`}
+    </div>
+  `).join('');
+}
+
+async function submitGoods(){
+  const eid=document.getElementById('gf-eid').value;
+  const sku=document.getElementById('gf-sku').value.trim();
+  const name=document.getElementById('gf-name').value.trim();
+  if(!sku||!name){toast('请填写SKU和名称','er');return;}
+  const body={
+    sku, name,
+    unit:document.getElementById('gf-unit').value.trim(),
+    category_id:parseInt(document.getElementById('gf-cat').value)||null,
+    initial_stock:parseInt(document.getElementById('gf-stock').value)||0,
+    min_stock:parseInt(document.getElementById('gf-min').value)||10,
+    cost_price:S.isAdmin?(parseFloat(document.getElementById('gf-cost').value)||0):0,
+  };
+  try{
+    if(eid) await api(`/products/${eid}`,'PUT',body);
+    else    await api('/products','POST',body);
+    await loadProds(); renderGoods(); renderPending(); fillProdSelects(); updatePendBadge();
+    cancelGEdit(); toast(eid?'已更新':S.isAdmin?'货物已新增':'已提交，等待审核','ok');
+  }catch(e){toast(e.message,'er');}
+}
+
+function openGEdit(id){
+  const p=S.prods.find(x=>x.id===id); if(!p) return;
+  document.getElementById('gf-eid').value=id;
+  document.getElementById('gf-sku').value=p.sku;
+  document.getElementById('gf-name').value=p.name;
+  document.getElementById('gf-unit').value=p.unit||'';
+  document.getElementById('gf-cat').value=p.category_id||'';
+  document.getElementById('gf-stock').value=p.stock; document.getElementById('gf-stock').disabled=true;
+  document.getElementById('gf-min').value=p.min_stock;
+  if(S.isAdmin) document.getElementById('gf-cost').value=(p.cost_price||0).toFixed(2);
+  document.getElementById('gf-title').textContent='✏️ 编辑货物';
+  document.getElementById('gf-submit').textContent='💾 保存修改';
+  document.getElementById('gf-cancel').classList.remove('hidden');
+  swSub('add');
+}
+function cancelGEdit(){
+  document.getElementById('gf-eid').value='';
+  document.getElementById('gf-title').textContent='➕ 新增货物';
+  document.getElementById('gf-submit').textContent='➕ 新增货物';
+  document.getElementById('gf-cancel').classList.add('hidden');
+  document.getElementById('gf-stock').disabled=false;
+  ['gf-sku','gf-name','gf-unit'].forEach(x=>document.getElementById(x).value='');
+  document.getElementById('gf-stock').value='0';
+  document.getElementById('gf-min').value='10';
+  document.getElementById('gf-cat').value='';
+  if(S.isAdmin) document.getElementById('gf-cost').value='0';
+}
+async function approveP(id){
+  try{ await api(`/products/${id}/approve`,'POST'); await loadProds(); renderGoods(); renderPending(); fillProdSelects(); updatePendBadge(); toast('审核通过','ok'); }
+  catch(e){toast(e.message,'er');}
+}
+function delProd(id,name){
+  confirm2(`删除货物: <b>${esc(name)}</b>`,async()=>{
+    try{ await api(`/products/${id}`,'DELETE'); await loadProds(); renderGoods(); renderPending(); fillProdSelects(); updatePendBadge(); toast('已删除（软删除）','ok');}
+    catch(e){toast(e.message,'er');}
+  });
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   CATEGORIES
+// ╚══════════════════════════════════════════════════════════
+function renderCats(){
+  const el=document.getElementById('cat-list');
+  if(!S.cats.length){el.innerHTML=emp('🏷','暂无分类');return;}
+  el.innerHTML=S.cats.map(c=>`
+    <div class="flex items-center gap-2.5 bg-slate-800/60 border border-slate-700/50 rounded-xl px-3 py-2.5 mb-1.5">
+      <span class="text-slate-500 cursor-grab text-base">⠿</span>
+      <div class="flex-1">
+        <span class="bg-slate-700/60 text-slate-300 text-xs px-2.5 py-1 rounded-full">${esc(c.name)}</span>
+        <span class="text-slate-600 text-xs ml-2">${S.prods.filter(p=>p.category_id===c.id&&!p.is_deleted).length} 件</span>
+      </div>
+      <div class="flex gap-1.5">
+        <button onclick="openEditCat(${c.id},'${esc(c.name)}')" class="w-9 h-9 bg-slate-700/60 rounded-lg text-slate-400 text-sm hover:bg-slate-700 transition-colors flex items-center justify-center">✏️</button>
+        <button onclick="delCat(${c.id},'${esc(c.name)}')" class="w-9 h-9 bg-red-900/20 border border-red-900/40 rounded-lg text-red-400 text-sm hover:bg-red-900/40 transition-colors flex items-center justify-center">🗑</button>
+      </div>
+    </div>
+  `).join('');
+}
+async function addCat(){
+  const v=document.getElementById('cat-inp').value.trim();
+  if(!v){toast('请输入分类名称','er');return;}
+  try{ await api('/categories','POST',{name:v}); document.getElementById('cat-inp').value=''; await loadCats(); renderCats(); fillCatSelects(); toast('分类已新增','ok'); }
+  catch(e){toast(e.message,'er');}
+}
+function openEditCat(id,name){
+  const n=prompt('修改分类名称：',name);
+  if(!n||n===name) return;
+  api(`/categories/${id}`,'PUT',{name:n.trim()}).then(async()=>{ await loadCats(); renderCats(); fillCatSelects(); toast('已更新','ok'); }).catch(e=>toast(e.message,'er'));
+}
+function delCat(id,name){
+  const cnt=S.prods.filter(p=>p.category_id===id&&!p.is_deleted).length;
+  confirm2(`删除分类: <b>${esc(name)}</b>${cnt?`<br><span class="text-amber-400">⚠️ ${cnt} 件货物将失去分类</span>`:''}`,async()=>{
+    try{ await api(`/categories/${id}`,'DELETE'); await Promise.all([loadCats(),loadProds()]); renderCats(); fillCatSelects(); renderGoods(); toast('分类已删除','ok'); }
+    catch(e){toast(e.message,'er');}
+  });
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   PACKAGE MANAGEMENT
+// ╚══════════════════════════════════════════════════════════
+let _pkgFormItems = []; // [{product_id, sku, name, default_qty}]
+
+function pkgAddItem(){
+  const sel=document.getElementById('pk-prod-sel');
+  const pid=parseInt(sel.value); if(!pid) return;
+  const p=S.prods.find(x=>x.id===pid); if(!p) return;
+  const qty=parseInt(document.getElementById('pk-prod-qty').value)||1;
+  if(_pkgFormItems.find(x=>x.product_id===pid)){toast('物品已在套餐中','wn');return;}
+  _pkgFormItems.push({product_id:pid, sku:p.sku, name:p.name, default_qty:qty});
+  sel.value=''; document.getElementById('pk-prod-qty').value=1;
+  renderPkgFormItems();
+}
+
+function renderPkgFormItems(){
+  const el=document.getElementById('pk-item-list');
+  if(!_pkgFormItems.length){el.innerHTML='<div class="text-slate-600 text-xs text-center py-2">暂无物品，请添加</div>';return;}
+  el.innerHTML=_pkgFormItems.map((item,i)=>`
+    <div class="flex items-center gap-2 bg-slate-900/60 border border-slate-700/50 rounded-lg px-3 py-2">
+      <div class="flex-1 min-w-0">
+        <div class="text-slate-300 text-xs font-medium truncate">${esc(item.name)}</div>
+        <div class="text-slate-600 text-[.65rem] font-mono">${esc(item.sku)}</div>
+      </div>
+      <input type="number" value="${item.default_qty}" min="1" onchange="_pkgFormItems[${i}].default_qty=parseInt(this.value)||1"
+             class="kit-qty">
+      <button onclick="_pkgFormItems.splice(${i},1);renderPkgFormItems()" class="w-7 h-7 bg-red-900/30 rounded-lg text-red-400 text-sm flex items-center justify-center hover:bg-red-900/50 transition-colors active:scale-90">×</button>
+    </div>
+  `).join('');
+}
+
+async function submitPkg(){
+  const eid=document.getElementById('pk-eid').value;
+  const name=document.getElementById('pk-name').value.trim();
+  const desc=document.getElementById('pk-desc').value.trim();
+  if(!name){toast('请输入套餐名称','er');return;}
+  const body={name, description:desc, items:_pkgFormItems.map(x=>({product_id:x.product_id,default_qty:x.default_qty}))};
+  try{
+    if(eid) await api(`/packages/${eid}`,'PUT',body);
+    else    await api('/packages','POST',body);
+    await loadPkgs(); renderPkgList(); fillPkgSelect();
+    cancelPkgEdit(); toast(eid?'套餐已更新':'套餐已创建','ok');
+  }catch(e){toast(e.message,'er');}
+}
+
+function cancelPkgEdit(){
+  document.getElementById('pk-eid').value='';
+  document.getElementById('pk-name').value=''; document.getElementById('pk-desc').value='';
+  document.getElementById('pk-submit').textContent='💾 保存套餐';
+  document.getElementById('pk-cancel').classList.add('hidden');
+  _pkgFormItems=[]; renderPkgFormItems();
+}
+
+function renderPkgList(){
+  const el=document.getElementById('pkg-list');
+  if(!el) return;
+  if(!S.pkgs.length){el.innerHTML=emp('🎁','暂无套餐');return;}
+  el.innerHTML=S.pkgs.map(pkg=>`
+    <div class="bg-slate-800/60 border ${pkg.is_active?'border-slate-700':'border-slate-800 opacity-50'} rounded-xl p-3 mb-2">
+      <div class="flex items-start justify-between gap-2 mb-2">
+        <div>
+          <div class="text-slate-200 font-semibold text-sm">${esc(pkg.name)}</div>
+          ${pkg.description?`<div class="text-slate-500 text-xs mt-0.5">${esc(pkg.description)}</div>`:''}
+        </div>
+        <span class="text-[.6rem] px-2 py-0.5 rounded-full border flex-shrink-0 ${pkg.is_active?'bg-green-900/20 border-green-700/30 text-green-400':'bg-slate-800 border-slate-700 text-slate-600'}">${pkg.is_active?'启用':'停用'}</span>
+      </div>
+      <div class="space-y-1 mb-2.5">
+        ${(pkg.items||[]).map(item=>`
+          <div class="flex justify-between text-xs text-slate-500">
+            <span>${esc(item.name)}</span>
+            <span class="font-mono text-slate-400">× ${item.default_qty} ${esc(item.unit||'件')}</span>
+          </div>`).join('')}
+      </div>
+      ${S.isAdmin?`<div class="flex gap-1.5">
+        <button onclick="openEditPkg(${pkg.id})" class="flex-1 h-9 bg-slate-700/60 border border-slate-600/60 rounded-lg text-slate-300 text-xs hover:bg-slate-700 transition-colors">✏️ 编辑</button>
+        <button onclick="togglePkg(${pkg.id},${!pkg.is_active})" class="h-9 px-3 bg-slate-700/60 border border-slate-600/60 rounded-lg text-slate-400 text-xs hover:bg-slate-700 transition-colors">${pkg.is_active?'停用':'启用'}</button>
+        <button onclick="delPkg(${pkg.id},'${esc(pkg.name)}')" class="h-9 px-3 bg-red-900/20 border border-red-900/40 rounded-lg text-red-400 text-xs hover:bg-red-900/40 transition-colors">🗑</button>
+      </div>`:''}
+    </div>
+  `).join('');
+}
+
+function openEditPkg(id){
+  const pkg=S.pkgs.find(p=>p.id===id); if(!pkg) return;
+  document.getElementById('pk-eid').value=id;
+  document.getElementById('pk-name').value=pkg.name;
+  document.getElementById('pk-desc').value=pkg.description||'';
+  _pkgFormItems=(pkg.items||[]).map(item=>({product_id:item.id, sku:item.sku, name:item.name, default_qty:item.default_qty||1}));
+  renderPkgFormItems();
+  document.getElementById('pk-submit').textContent='💾 保存修改';
+  document.getElementById('pk-cancel').classList.remove('hidden');
+}
+
+async function togglePkg(id, active){
+  try{ await api(`/packages/${id}`,'PUT',{is_active:active}); await loadPkgs(); renderPkgList(); fillPkgSelect(); toast(active?'套餐已启用':'套餐已停用','in'); }
+  catch(e){toast(e.message,'er');}
+}
+function delPkg(id,name){
+  confirm2(`停用套餐: <b>${esc(name)}</b>`,async()=>{
+    try{ await api(`/packages/${id}`,'DELETE'); await loadPkgs(); renderPkgList(); fillPkgSelect(); toast('套餐已停用','ok'); }
+    catch(e){toast(e.message,'er');}
+  });
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   HISTORY
+// ╚══════════════════════════════════════════════════════════
+function renderHist(){
+  const start=document.getElementById('h-s').value;
+  const end=document.getElementById('h-e').value;
+  const type=document.getElementById('h-t').value;
+  const q=(document.getElementById('h-q')?.value||'').toLowerCase();
+  let ls=S.txns.filter(t=>{
+    if(type&&t.type!==type) return false;
+    if(start&&t.timestamp<start) return false;
+    if(end&&t.timestamp>end+' 23:59:59') return false;
+    if(q&&!t.product_name.toLowerCase().includes(q)&&!t.sku.toLowerCase().includes(q)&&!(t.deceased_name||'').toLowerCase().includes(q)&&!(t.usage||'').toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const el=document.getElementById('hist-list');
+  if(!ls.length){el.innerHTML=emp('📋','暂无记录');return;}
+  el.innerHTML=ls.map(t=>`
+    <div class="bg-slate-800/50 border border-slate-700/50 rounded-xl p-3 mb-2">
+      <div class="flex items-start gap-2 justify-between">
+        <div class="flex-1">
+          <div class="flex items-center gap-2 flex-wrap mb-1">
+            <span class="text-[.65rem] px-2 py-0.5 rounded-full border font-medium ${t.type==='in'?'bg-green-900/30 border-green-700/40 text-green-400':'bg-amber-900/30 border-amber-700/40 text-amber-400'}">${t.type==='in'?'入库 IN':'出库 OUT'}</span>
+            ${t.package_name?`<span class="text-[.6rem] bg-purple-900/30 border border-purple-700/30 text-purple-400 px-2 py-0.5 rounded-full">🎁 ${esc(t.package_name)}</span>`:''}
+            <span class="text-slate-200 font-medium text-sm">${esc(t.product_name)}</span>
+          </div>
+          <div class="text-slate-500 text-xs font-mono mb-1">${esc(t.sku)}</div>
+          <div class="text-xs text-slate-400">
+            数量: <b class="text-slate-200">${t.qty}</b>
+            ${t.deceased_name?`&nbsp;|&nbsp; 场次: <b class="text-slate-200">${esc(t.deceased_name)}</b>`:''}
+            &nbsp;|&nbsp; 用途: <b class="text-slate-200">${esc(t.usage)}</b>
+          </div>
+          ${S.isAdmin&&t.cost_subtotal?`<div class="text-xs text-green-500/70 mt-0.5">采购费用: RM ${(t.cost_subtotal||0).toFixed(2)}</div>`:''}
+          <div class="text-[.68rem] text-slate-600 mt-1">${esc(t.timestamp)} · ${esc(t.operator||'')}</div>
+        </div>
+        ${S.isAdmin?`<button onclick="softDelTxn(${t.id})" class="w-9 h-9 bg-red-900/20 border border-red-900/40 rounded-lg text-red-400 text-sm hover:bg-red-900/40 transition-colors flex items-center justify-center flex-shrink-0">🗑</button>`:''}
+      </div>
+    </div>
+  `).join('');
+}
+function softDelTxn(id){
+  confirm2('软删除此条记录（将保留审计日志）？',async()=>{
+    try{ await api(`/transactions/${id}`,'DELETE'); await loadTxns(); renderHist(); toast('已软删除','ok'); }
+    catch(e){toast(e.message,'er');}
+  });
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   REPORT
+// ╚══════════════════════════════════════════════════════════
+function setPeriod(p){ genRpt(p); }
+async function genRpt(period='custom'){
+  const s=document.getElementById('r-s').value, e=document.getElementById('r-e').value;
+  try{
+    const data=await api(`/report?period=${period}&start=${s}&end=${e}`);
+    const el=document.getElementById('rpt-area');
+    if(!Object.keys(data.groups).length){el.innerHTML=emp('📊','该时间段无出库记录');return;}
+    let html=`<div class="bg-slate-800/60 border border-slate-700 rounded-xl px-4 py-3 mb-3">
+      <div class="text-slate-500 text-xs mb-1">统计周期: ${data.start||'全部'} ~ ${data.end||'全部'}</div>
+      <div class="font-mono text-green-400 text-xl">总采购成本: RM ${data.grand_total.toFixed(2)}</div>
+    </div>`;
+    Object.entries(data.groups).forEach(([key,g])=>{
+      html+=`<div class="bg-slate-900 border border-slate-800 rounded-xl p-3 mb-2">
+        <div class="text-slate-300 font-semibold text-sm mb-2">📌 ${esc(key)}</div>
+        <div class="flex gap-5 mb-2 text-xs text-slate-500">
+          <span>笔数 <b class="text-slate-300">${g.txns.length}</b></span>
+          <span>总量 <b class="text-slate-300">${g.total_qty}</b></span>
+          <span>小计 <b class="text-green-400 font-mono">RM ${g.total_cost.toFixed(2)}</b></span>
+        </div>
+        <div class="overflow-x-auto rounded-lg border border-slate-800">
+          <table class="w-full text-xs"><thead class="bg-slate-800"><tr>
+            <th class="px-3 py-2 text-left text-slate-500">时间</th>
+            <th class="px-3 py-2 text-left text-slate-500">物品</th>
+            <th class="px-3 py-2 text-right text-slate-500">数量</th>
+            <th class="px-3 py-2 text-right text-slate-500">原价</th>
+            <th class="px-3 py-2 text-right text-slate-500">小计</th>
+          </tr></thead><tbody>
+          ${g.txns.map(t=>`<tr class="border-t border-slate-800">
+            <td class="px-3 py-2 text-slate-500">${esc(t.timestamp.slice(0,16))}</td>
+            <td class="px-3 py-2 text-slate-300">${esc(t.product_name)}</td>
+            <td class="px-3 py-2 text-right text-slate-300">${t.qty}</td>
+            <td class="px-3 py-2 text-right text-slate-400 font-mono">RM ${(t.cost_price||0).toFixed(2)}</td>
+            <td class="px-3 py-2 text-right text-green-400 font-mono">RM ${(t.cost_subtotal||0).toFixed(2)}</td>
+          </tr>`).join('')}
+          </tbody></table>
+        </div>
+      </div>`;
+    });
+    el.innerHTML=html;
+  }catch(e){toast(e.message,'er');}
+}
+async function expExcel(){
+  const s=document.getElementById('r-s')?.value||'', e=document.getElementById('r-e')?.value||'';
+  window.location.href=`/api/export/excel?start=${s}&end=${e}`;
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   USERS
+// ╚══════════════════════════════════════════════════════════
+function renderUsers(){
+  const el=document.getElementById('user-list'); if(!el) return;
+  if(!S.users.length){el.innerHTML=emp('👥','暂无用户');return;}
+  el.innerHTML=`<div class="overflow-x-auto rounded-xl border border-slate-700">
+    <table class="w-full text-xs"><thead class="bg-slate-800"><tr>
+      <th class="px-3 py-2.5 text-left text-slate-400">用户名</th>
+      <th class="px-3 py-2.5 text-left text-slate-400">角色</th>
+      <th class="px-3 py-2.5 text-left text-slate-400">状态</th>
+      <th class="px-3 py-2.5 text-left text-slate-400">备注</th>
+      <th class="px-3 py-2.5 text-left text-slate-400">操作</th>
+    </tr></thead><tbody>
+    ${S.users.map(u=>`<tr class="border-t border-slate-800">
+      <td class="px-3 py-2.5 font-medium text-slate-200">${esc(u.username)}</td>
+      <td class="px-3 py-2.5"><span class="px-2 py-0.5 rounded-full border text-[.62rem] font-medium ${u.role==='admin'?'bg-blue-900/20 border-blue-700/30 text-blue-300':'bg-green-900/20 border-green-700/30 text-green-300'}">${u.role==='admin'?'管理员':'员工'}</span></td>
+      <td class="px-3 py-2.5"><span class="px-2 py-0.5 rounded-full border text-[.62rem] ${u.is_active?'bg-green-900/20 border-green-700/30 text-green-400':'bg-red-900/20 border-red-700/30 text-red-400'}">${u.is_active?'启用':'停用'}</span></td>
+      <td class="px-3 py-2.5 text-slate-500">${esc(u.note||'—')}</td>
+      <td class="px-3 py-2.5">
+        <div class="flex gap-1.5">
+          <button onclick="toggleUser(${u.id},${!u.is_active})" class="h-7 px-2 bg-slate-700 rounded text-slate-300 text-[.65rem] hover:bg-slate-600 transition-colors">${u.is_active?'停用':'启用'}</button>
+          <button onclick="toggleRole(${u.id},'${u.role==='admin'?'staff':'admin'}')" class="h-7 px-2 bg-slate-700 rounded text-slate-300 text-[.65rem] hover:bg-slate-600 transition-colors">切换角色</button>
+          <button onclick="delUser(${u.id},'${esc(u.username)}')" class="h-7 px-2 bg-red-900/30 rounded text-red-400 text-[.65rem] hover:bg-red-900/50 transition-colors">删除</button>
+        </div>
+      </td>
+    </tr>`).join('')}
+    </tbody></table>
+  </div>`;
+}
+async function createUser(){
+  const u=document.getElementById('nu-user').value.trim();
+  if(!u){toast('请输入用户名','er');return;}
+  try{
+    await api('/users','POST',{username:u, password:document.getElementById('nu-pass').value.trim(), role:document.getElementById('nu-role').value, note:document.getElementById('nu-note').value.trim()});
+    ['nu-user','nu-pass','nu-note'].forEach(x=>document.getElementById(x).value='');
+    await loadUsers(); renderUsers(); toast('账号已创建','ok');
+  }catch(e){toast(e.message,'er');}
+}
+async function toggleUser(id, active){
+  try{ await api(`/users/${id}`,'PUT',{is_active:active}); await loadUsers(); renderUsers(); toast(active?'账号已启用':'账号已停用','in');}
+  catch(e){toast(e.message,'er');}
+}
+async function toggleRole(id, role){
+  try{ await api(`/users/${id}`,'PUT',{role}); await loadUsers(); renderUsers(); toast('角色已更新','in');}
+  catch(e){toast(e.message,'er');}
+}
+function delUser(id,name){
+  confirm2(`删除账号: <b>${esc(name)}</b>`,async()=>{
+    try{ await api(`/users/${id}`,'DELETE'); await loadUsers(); renderUsers(); toast('已删除','ok');}
+    catch(e){toast(e.message,'er');}
+  });
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   BARCODE LABEL
+// ╚══════════════════════════════════════════════════════════
+function showBC(sku, name){
+  document.getElementById('bc-n').textContent=name;
+  document.getElementById('bc-i').textContent=sku;
+  try{
+    JsBarcode('#bc-svg',sku,{format:'CODE128',width:2,height:54,displayValue:true,fontSize:10,background:'#ffffff',lineColor:'#000000',margin:5});
+    document.getElementById('pz-name').textContent=name;
+    document.getElementById('pz-sku').textContent=sku;
+    JsBarcode('#pz-svg',sku,{format:'CODE128',width:1.8,height:42,displayValue:true,fontSize:8,background:'#ffffff',lineColor:'#000000',margin:3});
+  }catch(e){}
+  openMod('m-bc');
+}
+function printLabel(){
+  document.getElementById('print-zone').style.display='flex';
+  window.print();
+  setTimeout(()=>{document.getElementById('print-zone').style.display='none';},900);
+}
+async function downloadBC(){
+  const el=document.getElementById('bc-wrap');
+  try{
+    const canvas=await html2canvas(el,{backgroundColor:'#ffffff',scale:3});
+    const a=document.createElement('a');
+    a.href=canvas.toDataURL('image/png');
+    const sku=document.getElementById('bc-i').textContent;
+    a.download=`barcode_${sku}.png`; a.click();
+    toast('条码图片已下载','ok');
+  }catch(e){toast('下载失败: '+e.message,'er');}
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   CAMERA SCAN
+// ╚══════════════════════════════════════════════════════════
+function openCamScan(){
+  openMod('m-scan');
+  document.getElementById('scan-st').textContent='初始化摄像头…';
+  setTimeout(()=>{
+    if(S.scanInst){try{S.scanInst.clear();}catch(e){} S.scanInst=null;}
+    const qr=new Html5Qrcode("reader"); S.scanInst=qr;
+    Html5Qrcode.getCameras().then(cams=>{
+      if(!cams.length){document.getElementById('scan-st').textContent='未检测到摄像头';return;}
+      qr.start(cams[cams.length-1].id,{fps:10,qrbox:{width:240,height:110}},
+        text=>{onGunScan(text); closeCamScan();},()=>{})
+       .then(()=>document.getElementById('scan-st').textContent='请对准条码…')
+       .catch(e=>document.getElementById('scan-st').textContent='启动失败: '+e);
+    }).catch(()=>document.getElementById('scan-st').textContent='无法访问摄像头，请检查权限');
+  },300);
+}
+function closeCamScan(){
+  if(S.scanInst){try{S.scanInst.stop().catch(()=>{}).finally(()=>{try{S.scanInst.clear();}catch(e){} S.scanInst=null;});}catch(e){S.scanInst=null;}}
+  closeMod('m-scan');
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   MODALS
+// ╚══════════════════════════════════════════════════════════
+function openMod(id){ document.getElementById(id).classList.remove('hidden'); }
+function closeMod(id){ document.getElementById(id).classList.add('hidden'); }
+document.querySelectorAll('#m-scan,#m-del,#m-bc').forEach(o=>{
+  o.addEventListener('click',function(e){
+    if(e.target===this){ if(this.id==='m-scan') closeCamScan(); else closeMod(this.id); }
+  });
+});
+function confirm2(msgHtml, cb){
+  document.getElementById('del-msg').innerHTML=msgHtml;
+  document.getElementById('del-yes').onclick=()=>{ closeMod('m-del'); cb(); };
+  openMod('m-del');
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   TOAST
+// ╚══════════════════════════════════════════════════════════
+function toast(msg, type='in'){
+  const c=document.getElementById('toast');
+  const d=document.createElement('div');
+  const cls={ok:'border-green-700/60 text-green-300',er:'border-red-700/60 text-red-300',wn:'border-amber-700/60 text-amber-300',in:'border-slate-700 text-slate-300'};
+  d.className=`bg-slate-900 border ${cls[type]||cls.in} rounded-xl px-4 py-3 text-sm shadow-xl min-w-[200px] max-w-[300px]`;
+  d.textContent=msg; c.appendChild(d);
+  setTimeout(()=>{ d.style.opacity='0'; d.style.transition='opacity .3s'; setTimeout(()=>d.remove(),300); },3500);
+}
+
+// ╔══════════════════════════════════════════════════════════
+//   HELPERS
+// ╚══════════════════════════════════════════════════════════
+function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function emp(icon,txt){ return `<div class="text-center py-12 text-slate-600"><div class="text-4xl mb-2">${icon}</div><div class="text-sm">${txt}</div></div>`; }
+
+// Enter on login
+document.addEventListener('keydown',e=>{ if(e.key==='Enter'&&!document.getElementById('login-wrap').classList.contains('hidden')) doLogin(); });
+
+// ╔══════════════════════════════════════════════════════════
+//   AUTO-RESTORE SESSION
+// ╚══════════════════════════════════════════════════════════
+(async()=>{
+  // Try to use cached data immediately for faster load on weak networks
+  const cp=loadCache('prods'), cc=loadCache('cats'), cpk=loadCache('pkgs');
+  if(cp) S.prods=cp;
+  if(cc) S.cats=cc;
+  if(cpk) S.pkgs=cpk;
+
+  try{
+    const me=await api('/me');
+    if(me.logged_in){ S.user=me.username; S.isAdmin=me.is_admin; afterLogin(); }
+  }catch(e){}
+})();
+</script>
+</body>
+</html>
